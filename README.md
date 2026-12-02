@@ -1,128 +1,179 @@
-# Stick Of Power — ESP32-S3 Flight Computer
+# Stick Of Power
 
-> Review-request README for the Arduino Forum post, kept here next to the EasyEDA project so the design intent, part choices and open questions are all in one place.
+**A long, narrow ESP32-S3 flight computer for model rockets and high-altitude payloads.** It logs a 6-axis IMU, a ±200 g accelerometer, barometric altitude and GNSS position; streams telemetry over 868 MHz LoRa; writes a CSV flight log to microSD; and switches a 12 V deployment output from a GPIO.
 
-**GitHub:** https://github.com/lelonkamelelon-a11y/StickOfPower
+**Fabricate project:** <https://fabricate.hackclub.com/projects/1693>  
+**Repository:** <https://github.com/lelonkamelelon-a11y/StickOfPower>  
+**Hardware sources:** [hardware/](hardware/) · **Firmware:** [firmware/](firmware/) · **BOM:** [BOM.csv](BOM.csv)
 
-**EasyEDA project:** [Final Flight_copy.eprj2](https://github.com/lelonkamelelon-a11y/StickOfPower/blob/main/Final%20Flight_copy.eprj2)
+![Stick Of Power wiring diagram](docs/wiring-diagram.png)
 
-**Forum post:** https://forum.arduino.cc/t/review-request-stick-of-power-esp32-s3-flight-computer-with-gps-imu-high-g-accel-barometer-lora-and-isolated-12-v-output/1468733
-
-**Board:** 4-layer EasyEDA Pro PCB · roughly circular ("circual-ish") outline · four PTR mounting holes · outward-facing connectors. The outline was extended twice (20 mm total) to make room for the RF and interface sections.
-
-**Purpose:** a model-rocket / high-altitude payload flight computer that logs high-G acceleration, 6-axis IMU data, barometric altitude and GPS position; drives a status buzzer and LED; monitors the battery; and provides an optocoupler-isolated switched 12 V output for a deployment device.
+> **Rev A status (2 December 2026):** the PCB and PCBA are ordered from JLCPCB; the firmware compiles cleanly for the N16R8 module but **has not flown**. The 12 V output is **not galvanically isolated** on this revision. Read the [safety notes](#safety-and-rev-a-errata) before connecting an igniter.
 
 ---
 
-## [Review Request] "Stick Of Power" – ESP32-S3 flight computer / telemetry & deployment board (4-layer, GPS, IMU, high-G accel, barometer, LoRa, opto-isolated 12 V output)
+## What it does
 
-Hi everyone,
+- **Flight logging** — LSM6DS3TR accelerometer/gyroscope, ADXL375 ±200 g high-G accelerometer and BMP388 barometer on a shared I²C bus; 10 Hz CSV rows on microSD.
+- **Position and timing** — ATGM336H-5N31 GNSS receiver (GPS + BeiDou) on UART, with an active antenna on SMA `ANT1`. The 1PPS output drives the status LED only.
+- **Telemetry** — RFM95W-868S2 LoRa transceiver on SPI, 868 MHz, with SMA `ANT2`.
+- **Deployment output** — one low-side switched 12 V channel on a 2-pin KF350 screw terminal, intended for a resistive igniter or release mechanism.
+- **Power** — USB-C 5 V for programming and bench use, or an XT30 12 V pack. A TPS563201 buck and an AP2112K/MAX40200 USB path share a 3.3 V `VCC` rail.
+- **Debug** — 6-pin J1 header with VCC, GND, TXD0, RXD0, BOOT and EN, plus a physical BOOT button and USB-C native USB.
 
-I'd like to put my **Stick Of Power** PCB in front of the community for a design review before I order it. It is an ESP32-S3 based flight computer intended for model-rocket / high-altitude payload use: it logs acceleration (including very high-G events), altitude/pressure and GPS position, sounds a buzzer beacon, monitors the battery, has an optocoupler-isolated switched 12 V output for a deployment device, and now also carries an 868 MHz LoRa radio, a microSD socket and a 6-pin debug header. The board is done in EasyEDA Pro, uses 4 copper layers, has an approximately circular ("circual-ish") outline, four PTR-style mounting holes, and all connectors face outward.
+## Board
 
-I'm an intermediate PCB person, so please be brutal about anything I've got wrong — especially power, the buck converter, the optocoupler/MOSFET output, the RF layout and anything that will bite me on a real flight.
+The board is a 4-layer EasyEDA Pro design in a long stick outline with rounded ends and four mounting holes. The two SMA connectors, USB-C, XT30 and the 12 V terminal are at the board edges.
 
----
-
-### 1. What the board is supposed to do
-
-1. **Before launch:** battery connected through the XT30, USB-C available for programming/debug, GPS acquiring, buzzer indicating status.
-2. **During flight:** record a high-rate inertial trace from a 6-axis IMU **and** a separate ±200 g accelerometer, plus barometric altitude and GPS position/time. The ESP32-S3 logs to its 16 MB flash / 8 MB PSRAM or to microSD, and can stream telemetry over Wi-Fi/BLE or LoRa if a receiver is in range.
-3. **At apogee / on a detected event:** the ESP32 fires the optocoupler, which turns on an N-MOSFET and closes a switched 12 V output on the screw terminal — intended for a deployment charge, release mechanism, or similar payload.
-4. **After landing:** GPS position + buzzer beacon to help find the board; logs can be pulled over USB or microSD.
-
-So: flight data recorder + altimeter + high-G logger + GNSS tracker + LoRa downlink + one isolated switched output.
-
----
-
-### 2. Main parts
+<p align="center">
+  <img src="docs/pcb.png" alt="Stick Of Power PCB top view" width="300">
+</p>
 
 | Function | Part | Notes |
 |---|---|---|
-| MCU | ESP32-S3-WROOM-1-N16R8 (U10) | 16 MB flash, 8 MB PSRAM, Wi-Fi/BLE, native USB |
-| 6-axis IMU | LSM6DS3TR (U1) | accel + gyro, shared I²C bus |
-| High-G accelerometer | ADXL375BCCZ (U2) | ±200 g, for launch/impact events |
-| Barometer / altimeter | BMP388 (U3) | pressure + temperature, shared I²C bus |
-| GNSS | ATGM336H-5N31 (U7) | GPS/BeiDou, 1PPS output, external active antenna via IPEX |
-| LoRa transceiver | RFM95W / SX1276 868 MHz (U14) | SPI + DIO0/RESET on ESP32 |
-| LoRa antenna | SMA (ANT1) | 868 MHz, outward-facing |
-| microSD socket | U15 | dedicated SPI bus |
-| Debug header | J1, 1×6 2.54 mm | VCC, GND, TXD0, RXD0, BOOT_SW, EN |
-| Buck converter | TPS563201DDCR (U11) | 3 A synchronous step-down, 12 V → logic rail |
-| Output switch | AO3400A N-MOSFET (U5) | low-side switch for the 12 V output |
-| Isolation | PC817C optocoupler (U9) | ESP32 GPIO → MOSFET gate, with 10 V zener clamp |
-| Battery/12 V input | XT30UPB-M (CN1) | reverse protected through a series diode |
-| 12 V output | KF350-3.5-2P screw terminal (U4) | one permanent 12 V pin, one switched pin |
-| USB | USB-C 16-pin (USB1) | native USB D+/D−, 5.1 k CC resistors |
-| USB 3.3 V regulator | AP2112K-3.3 (U12) | 5V+ → USB_3V3 |
-| USB power OR-ing | MAX40200 (U13) | USB_3V3 → VCC, ideal-diode combined with buck rail |
-| Bulk caps | C24 / C25, 10 µF | on 5V+ and VCC respectively |
-| Buzzer | 2.7 kHz magnetic buzzer | driven from a GPIO through a coupling cap |
-| Status LED | 0805 LED | driven from GNSS 1PPS |
+| MCU | **ESP32-S3-WROOM-1-N16R8** (U10) | 16 MB flash, 8 MB octal PSRAM, Wi-Fi/BLE, native USB |
+| 6-axis IMU | LSM6DS3TR (U1) | accelerometer + gyroscope, I²C `0x6A` |
+| High-G accelerometer | ADXL375BCCZ (U2) | ±200 g, I²C `0x53` |
+| Barometer | BMP388 (U3) | pressure and temperature, I²C `0x76` |
+| GNSS | ATGM336H-5N31 (U7) | GPS + BeiDou, 9600 baud UART, active antenna |
+| LoRa | RFM95W-868S2 (U14) | SX1276, 868 MHz, SPI |
+| microSD | U15 | dedicated SPI bus, FAT32 |
+| 12 V input | XT30UPB-M (CN1) | reverse protection through D3 |
+| 12 V output | KF350-3.5-2P (U4) | permanent `12V+`, switched `12V-OUT` |
+| Buck converter | TPS563201DDCR (U11) + 10 µH L2 | 12 V → 3.3 V `VCC` |
+| USB regulator | AP2112K-3.3 (U12) | 5V+ → `USB_3V3` |
+| USB OR-ing | MAX40200 (U13) | `USB_3V3` → `VCC` |
+| Output MOSFET | AO3400A (U5) | low-side switch, SOT-23 |
+| USB | USB-C (USB1) | native USB D+/D−, 5.1 kΩ CC pulldowns |
+| Debug | J1, 1×6 2.54 mm | VCC, GND, TXD0, RXD0, BOOT, EN |
 
-Supporting parts: 4.7 k I²C pull-ups, 100 k/22 k battery sense divider, GPS reset pull-up, ESP32 EN and BOOT pull-ups/RC, 10 V zener on the MOSFET gate, LC filter/choke for GNSS antenna bias, C20/C21 1 µF on the USB supply, and 0603/1206 bypass capacitors.
+### Schematic
 
----
+![Stick Of Power schematic](docs/schematic.png)
 
-### 3. Power architecture
+The schematic preview labels the BMP388 block `BME388`; the fitted part and BOM are **BMP388**. This is a cosmetic label typo, not a different sensor.
 
-- **Input:** the XT30 carries `12V+` / `12V-`. Positive goes through D3 (a 1N4007-equivalent S1M) for reverse-polarity protection; negative is the return.
-- **Logic rail:** `12V+` feeds U11 (TPS563201) with L2 (10 µH) as the output inductor. The feedback divider is R10 = 33 kΩ / R11 = 10 kΩ into `BUCK_FB`, intended to set the 3V3 rail that powers the ESP32, sensors, GNSS and optocoupler LED side.
-- **Switched output:** `12V+` also feeds the collector side of U9 (PC817). The ESP32 drives U9's LED through R1 (220 Ω) from `PR1`. The optocoupler's emitter drives the gate of U5 (AO3400A) through R2 (10 kΩ), with D4 (BZT52C10, 10 V) clamping Vgs. U5's source is `12V-`, its drain goes to `12V-OUT` on the screw terminal.
-- **USB power:** VBUS comes in through D1/D2 (also S1M diodes) to `5V+`, bypassed by C24 (10 µF). U12 (AP2112K-3.3) regulates that to `USB_3V3` with C20/C21 (1 µF), and U13 (MAX40200) ideal-diode ORs it into `VCC` alongside the buck rail. C25 (10 µF) bypasses VCC near the regulators. CC1/CC2 have 5.1 kΩ pulls to ground; D+/D− go straight to the ESP32 native USB pins.
-- **Sense:** R14 (100 kΩ) / R15 (22 kΩ) divide the 12 V rail down to `BATT_SENSE` for an ESP32 ADC input.
+### RF and power details
 
-The 12 V nets (`12V+`, `12V-`, `12V+OUT`, `12V-OUT`) were made much beefier after the initial routing pass: 19 segments are 1.5 mm, 23 are 1.0 mm, 12 are 0.6 mm and 6 short constrained sections remain at the original ~0.25 mm. Widths were chosen segment-by-segment with DRC verification, so the widening added **zero** new clearance violations. There are no copper pours or zones yet — everything is tracks.
+<p align="center">
+  <img src="docs/pcb-rf-detail.png" alt="RF and connector detail" width="420">
+  <img src="docs/pcb-power-detail.png" alt="Power section detail" width="420">
+</p>
 
----
+## Pin map
 
-### 4. Signal/interface details
+| Function | ESP32-S3 | Function | ESP32-S3 |
+|---|---|---|---|
+| I²C SDA | IO8 | I²C SCL | IO9 |
+| LSM6DS3TR INT1 | IO4 | ADXL375 INT1 / battery sense | IO6 (IO7 tied) |
+| Buzzer | IO10 | Igniter gate | IO11 |
+| GPS RX ← module TXD | IO17 | GPS TX → module RXD | IO18 |
+| LoRa CS | IO5 | LoRa RST | IO48 |
+| LoRa SCK | IO13 | LoRa MISO | IO14 |
+| LoRa MOSI | IO21 | LoRa DIO0 | IO47 |
+| microSD CS | IO2 | microSD SCK | IO38 |
+| microSD MISO | IO15 | microSD MOSI | IO16 |
+| USB D− | IO19 | USB D+ | IO20 |
+| Console TXD0 | IO43 | Console RXD0 | IO44 |
+| Boot button | IO0 | Enable | EN |
 
-- **I²C:** SDA/SCL are shared by U1, U2, U3 and the ESP32, with 4.7 kΩ pull-ups to 3V3.
-- **Interrupts:** the IMU's INT1 and the ADXL375's INT1/INT2 go to ESP32 GPIOs.
-- **GNSS:** TX/RX to a UART, 1PPS to a GPIO (and to the status LED), reset controlled through R13, antenna bias fed through L1 (47 nH) to the IPEX connector.
-- **LoRa (U14):** SCK = IO13, MISO = IO14, MOSI = IO21, CS = IO5, DIO0 = IO47, RST = IO48; DIO1–DIO5 are not connected. ANT1 is an outward-facing SMA.
-- **microSD (U15):** dedicated SPI — SCK = IO38, MISO = IO15, MOSI = IO16, CS = IO2.
-- **Debug header (J1):** 1 VCC, 2 GND, 3 TXD0, 4 RXD0, 5 BOOT_SW, 6 EN.
-- **Buzzer:** driven from a GPIO through C9 as a coupling capacitor.
-- **Boot:** R12 pulls IO0 high and SW1 is the boot button (see "specific things I'd like reviewed").
+Full build details, library versions and serial commands are in **[firmware/README.md](firmware/README.md)**.
 
----
+## Power architecture
 
-### 5. Physical / layout
+```
+USB-C ── D1/D2 ── 5V+ ── AP2112K (U12) ── USB_3V3 ── MAX40200 (U13) ─┐
+                                                                       ├── VCC (3.3 V)
+XT30 12 V ── D3 ── TPS563201 (U11) + L2 10 µH ────────────────────────┘
+```
 
-4 copper layers, mostly 10 mil signal tracks and widened 12 V tracks as described above. Roughly circular outline with four symmetric PTR mounting holes; all external connections (USB-C, XT30, screw terminal, SMA antennas, IPEX, buzzer) are oriented outward toward the board edge. The outline was extended by 10 mm twice (20 mm total) to fit the antenna and connector area, keeping the rounded corners.
+- `VCC` is the OR-ed 3.3 V system rail. The ESP32, sensors, GNSS, LoRa and microSD all run from it.
+- The TPS563201 feedback divider is R10 33 kΩ / R11 10 kΩ, which sets `VCC` to about 3.3 V.
+- The XT30 input is reverse-polarity protected by D3 (S1M). The USB VBUS pins are protected by D1/D2.
+- The battery/12 V sense divider is R14 100 kΩ / R15 22 kΩ, ratio **5.545**. It is connected to the `ADXL_INT1` net on IO6/IO7 — see the errata below.
 
----
+## 12 V output
 
-### 6. Current status
+```
+12V+ (U4.2) ──── load ──── 12V-OUT (U4.1) ──── U5 drain
+                                                 U5 source ──── 12V−
+IO11 ──── R1 220 Ω ──── U5 gate
+                         R2 10 kΩ pulldown to 12V−
+                         D4 BZT52C10 gate-source clamp
+```
 
-- **Schematic ERC:** 0 errors / 4 warnings — passed.
-- **PCB DRC:** 0 errors.
-- All routing was done by hand; no autorouter was used. Small nudges of neighbouring tracks were only used where needed.
-- Current project: [Final Flight_copy.eprj2](https://github.com/lelonkamelelon-a11y/StickOfPower/blob/main/Final%20Flight_copy.eprj2)
+- The output is a **direct low-side N-channel MOSFET switch**. There is no optocoupler and no galvanic isolation on Rev A.
+- The load goes between the permanent `12V+` pin and the switched `12V-OUT` pin.
+- `IO11` high turns the MOSFET on. R2 holds the gate low when the ESP32 is reset or unpowered.
+- D4 clamps the gate-source voltage; it does not protect the MOSFET drain from an inductive load. **Use a resistive igniter or add an external flyback/TVS diode.**
+- Fuse the 12 V feed. `12V−` is tied to logic ground through R9 (0 Ω), which is why the output is not isolated.
 
-Changes made during this cleanup:
+## Firmware
 
-- Added LoRa (RFM95W/SX1276 868 MHz) with an outward-facing SMA antenna, plus C22/C23.
-- Added the USB power path: AP2112K-3.3 → MAX40200 → VCC, with C20/C21 and bulk caps C24/C25.
-- Added a 6-pin debug/serial header (J1) and a microSD socket (U15) in the extended board area.
-- Extended the board outline twice by 10 mm while preserving the rounded corners and mounting holes.
-- Replaced D1/D2/D3 with S1M (SMA) 1N4007-equivalents, JLCPCB C55042651.
-- Replaced L2 with CKST0503-10uH/M, JLCPCB C3002622 (2.5 A / 3.5 A Isat — please comment if that is marginal).
-- Fixed a schematic/PCB inconsistency where U5.2 (MOSFET source) had ended up on both `12V+` and `12V-`; it is now correctly on `12V-`.
+The flight firmware lives in [`firmware/StickOfPower/StickOfPower.ino`](firmware/StickOfPower/StickOfPower.ino). It is a cooperative, non-blocking loop: I²C sensors at 50 Hz, GNSS at 1 Hz, SD logging at 10 Hz, LoRa telemetry at 0.5 Hz, and a 50 Hz flight state machine.
 
----
+![Firmware architecture](docs/firmware-architecture.png)
 
-### 7. Specific things I'd like reviewed
+Verified build target:
 
-1. **Buck output voltage:** with R10 = 33 kΩ and R11 = 10 kΩ, does the TPS563201 feedback actually give 3.3 V?
-2. **L2 current rating:** 2.5 A rated / 3.5 A Isat vs the 3 A original – acceptable for ESP32-S3 + sensors + GNSS + LoRa?
-3. **MOSFET output:** is the AO3400A gate drive from the PC817 with a 10 V zener and 10 kΩ pulldown sane for an inductive deployment load? Should I add a flyback diode or TVS across the output?
-4. **Boot button:** SW1 currently has one side on a dead-end net (`BZ_SW_NC`). What is the cleanest fix — tie SW1.1 to GND and drop the stray net?
-5. **USB power path:** is the AP2112K-3.3 → MAX40200 arrangement into VCC correct, or will it back-feed the buck rail? Any layout advice for the ideal-diode OR-ing?
-6. **LoRa layout:** is the 868 MHz RF section (RFM95W, SMA, C22/C23) far enough from the buck converter and ESP32, and is the antenna keep-out adequate?
-7. **GNSS antenna bias:** is the 47 nH choke plus the module's internal bias enough for a typical active patch antenna on the IPEX?
-8. **General:** decoupling, 4-layer stackup, 12 V trace widths, mounting-hole keep-outs, and anything else that jumps out.
+```
+esp32:esp32:esp32s3:USBMode=hwcdc,CDCOnBoot=cdc,FlashSize=16M,
+PartitionScheme=app3M_fat9M_16MB,PSRAM=opi,UploadSpeed=921600
+```
 
-Happy to post screenshots, the netlist, or the EasyEDA project files if that helps. Thanks in advance — I'd rather find these problems on the forum than 300 m up.
+- ESP32 Arduino core **3.3.5**, Arduino CLI **1.5.0**
+- Program size **451,623 bytes (14%)**, globals **24,272 bytes (7%)**
+- Libraries: Adafruit LSM6DS 4.7.4, Adafruit ADXL375 1.1.2, Adafruit BMP3XX 2.1.6, TinyGPSPlus 1.0.3, LoRa 0.8.0
+
+The serial console accepts `ARM`, `DISARM`, `FIRE`, `TEST`, `CAL`, `STATUS` and `HELP` at 115200 baud. `FIRE` is a one-shot 1 s pulse and permanently latches deployment; `TEST` is a 250 ms bench pulse that does not latch.
+
+## BOM and cost
+
+The Fabricate BOM has **47 rows**: 44 component lines plus three JLCPCB/shipping charges.
+
+| Item | Cost |
+|---|---:|
+| LCSC components (44 lines) | $53.87 |
+| JLCPCB PCB fabrication | $30.70 |
+| JLCPCB Standard PCBA | $369.96 |
+| Shipping (assumed) | $30.00 |
+| **Total** | **$484.53** |
+
+![Build cost breakdown](docs/cost-breakdown.png)
+
+The PCBA line includes the JLCPCB setup, stencil, component, feeder-loading, assembly, X-ray and packaging charges. Shipping is an assumption because it was not shown on the JLCPCB charge screenshot. See [`BOM.csv`](BOM.csv) for every line, LCSC part number and link.
+
+## Repository layout
+
+```
+.
+├── BOM.csv                         Fabricate BOM, 47 rows, $484.53 total
+├── README.md                       this file
+├── JOURNAL.md                      build log with dated entries
+├── Final Flight_copy.eprj2         EasyEDA Pro source project (Rev A)
+├── docs/                           schematic, PCB, wiring, firmware and cost images
+├── firmware/
+│   ├── README.md                   build, flash, pin map and errata
+│   └── StickOfPower/
+│       └── StickOfPower.ino        flight firmware
+└── hardware/
+    ├── StickOfPower_Assembly.step  full assembly STEP
+    ├── StickOfPower_Gerbers.zip    Gerbers, drill files, flying-probe data
+    └── StickOfPower_netlist.txt    PADS netlist from the final PCB
+```
+
+## Safety and Rev A errata
+
+1. **No galvanic isolation.** The 12 V output shares ground with the ESP32 and is switched by a direct GPIO-driven MOSFET. Keep the 12 V loop short, fuse the input, and do not touch the board while a pack is connected.
+2. **Battery sense is compromised by the ADXL375.** IO6 is shared by the R14/R15 divider and the ADXL375 INT1 output. INT1 is push-pull, so it can clamp the divider. The ADC reading is only valid if the INT1 trace is cut, the ADXL375 is not fitted, or the pin is otherwise isolated. The firmware deliberately does not enable ADXL interrupts.
+3. **No drain flyback diode.** Resistive igniters only unless you add an external TVS/flyback diode across the load.
+4. **GNSS 1PPS is LED-only.** It is not routed to a GPIO, so the firmware cannot use it for timing.
+5. **The BMP388 block is labelled `BME388` in the schematic.** The fitted part is BMP388.
+6. **Apogee deployment is experimental.** It requires ARM, >3 g launch detection for 200 ms, >1 s of descent, and >100 m AGL. Test with a dummy load first. This is not a certified flight computer.
+
+## Design review
+
+The original Arduino Forum review thread is here:  
+<https://forum.arduino.cc/t/review-request-stick-of-power-esp32-s3-flight-computer-with-gps-imu-high-g-accel-barometer-lora-and-isolated-12-v-output/1468733>
+
+It predates the removal of the optocoupler, so the “isolated output” wording in that thread no longer describes the final board.
